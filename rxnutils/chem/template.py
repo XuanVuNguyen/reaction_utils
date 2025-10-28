@@ -14,8 +14,6 @@ from rdkit import Chem, DataStructs
 from rdkit.Chem import AllChem, SanitizeFlags  # pylint: disable=all
 from xxhash import xxh32
 
-from rxnutils.chem.utils import same_molecule
-
 DELIM_REGEX_STR = r"[&:\]]"
 AROMATIC_REGEX_STR = r"&a" + DELIM_REGEX_STR
 AROMATIC_REGEX = re.compile(AROMATIC_REGEX_STR)
@@ -130,7 +128,9 @@ class TemplateMolecule:
             calc_fp()
         return set(bits.keys())
 
-    def fingerprint_vector(self, radius: int = 2, nbits: int = 1024, use_chirality: bool = True) -> np.ndarray:
+    def fingerprint_vector(
+        self, radius: int = 2, nbits: int = 1024, use_chirality: bool = True
+    ) -> np.ndarray:
         """
         Calculate the finger bit vector
 
@@ -269,7 +269,9 @@ class ReactionTemplate:
         self.smarts = smarts
         self.direction = direction
         self._rd_reaction = AllChem.ReactionFromSmarts(smarts)
-        self._rd_reaction_inverse = AllChem.ReactionFromSmarts(self._inverse_reaction(smarts))
+        self._rd_reaction_inverse = AllChem.ReactionFromSmarts(
+            self._inverse_reaction(smarts)
+        )
         self._reactants = [
             TemplateMolecule(self._rd_reaction.GetReactantTemplate(i))
             for i in range(self._rd_reaction.GetNumReactantTemplates())
@@ -283,37 +285,45 @@ class ReactionTemplate:
             temp = self._products
             self._products = self._reactants
             self._reactants = temp
-    
+
     def _inverse_reaction(self, reaction_smarts: str) -> None:
         left, mid, right = reaction_smarts.split(">")
         return f"{right}>{mid}>{left}"
-            
-    def _inherit_atom_mapping(self, outcome_mol, src_mols: list) -> None:
+
+    def _inherit_atom_mapping(self, outcome_mol, src_mol) -> None:
         """Inherit atom mapping from source molecule to outcome molecule"""
+
         def _get_index_to_mapping(mol):
-            return {int(atom.GetIdx()): atom.GetAtomMapNum() for atom in mol.GetAtoms() if atom.GetAtomMapNum()>0}
-        
-        src_index_to_mappings = [_get_index_to_mapping(mol) for mol in src_mols]
-        
-        print(src_index_to_mappings)
-        
-        exclude_mappings = {atom.GetAtomMapNum() for atom in outcome_mol.GetAtoms() if atom.GetAtomMapNum()>0}
+            return {
+                int(atom.GetIdx()): atom.GetAtomMapNum()
+                for atom in mol.GetAtoms()
+                if atom.GetAtomMapNum() > 0
+            }
+
+        src_index_to_mapping = _get_index_to_mapping(src_mol)
+
+        # print(src_index_to_mappings)
+
+        exclude_mappings = {
+            atom.GetAtomMapNum()
+            for atom in outcome_mol.GetAtoms()
+            if atom.GetAtomMapNum() > 0
+        }
         for atom in outcome_mol.GetAtoms():
             if not atom.HasProp("react_atom_idx"):
                 continue
             index = atom.GetProp("react_atom_idx")
             mapping = None
-            for src_index_to_mapping in src_index_to_mappings:
-                if src_index_to_mapping.get(int(index)):
-                    mapping = src_index_to_mapping.pop(int(index))
-                    break
+            mapping = src_index_to_mapping.get(int(index))
             if mapping:
                 atom.SetAtomMapNum(mapping)
-        
+
         self._update_unmapped_atom_num(outcome_mol, exclude_mappings)
-                
+
     def _update_unmapped_atom_num(self, mol, exclude_mappings: Set[int]) -> int:
-        mapped_nums = {atom.GetAtomMapNum() for atom in mol.GetAtoms() if atom.GetAtomMapNum()>0}
+        mapped_nums = {
+            atom.GetAtomMapNum() for atom in mol.GetAtoms() if atom.GetAtomMapNum() > 0
+        }
         offset = max(mapped_nums) + 1 if mapped_nums else 1
         for atom in mol.GetAtoms():
             if 0 < atom.GetAtomMapNum() < 900:
@@ -322,10 +332,12 @@ class ReactionTemplate:
                 offset += 1
             atom.SetAtomMapNum(offset)
             exclude_mappings.add(offset)
-        
+
     def _get_mappings(self, mol):
-        return {atom.GetAtomMapNum() for atom in mol.GetAtoms() if atom.GetAtomMapNum()>0}
-    
+        return {
+            atom.GetAtomMapNum() for atom in mol.GetAtoms() if atom.GetAtomMapNum() > 0
+        }
+
     def _apply_template(self, mols: list, reaction) -> list:
         num_reactant_templates = reaction.GetNumReactantTemplates()
         outcome = []
@@ -335,7 +347,7 @@ class ReactionTemplate:
             if outcome or idx == 99:
                 break
         return outcome
-    
+
     def _compare_outcomes(self, outcome1: list, outcome2: list):
         if len(outcome1) != len(outcome2):
             return False
@@ -347,12 +359,12 @@ class ReactionTemplate:
             # if not same_molecule(mol1, mol2):
             #     return False
         return True
-    
+
     def _update_atom_mapping(self, mol, old_to_new_map: dict) -> None:
         for atom in mol.GetAtoms():
             if atom.GetAtomMapNum() > 0 and atom.GetAtomMapNum() in old_to_new_map:
                 atom.SetAtomMapNum(old_to_new_map[atom.GetAtomMapNum()])
-                
+
     def _reorder_atoms_with_reference(self, mol, reference_mol) -> None:
         mapping = reference_mol.GetSubstructMatch(mol)
         order = [None] * len(mapping)
@@ -361,17 +373,24 @@ class ReactionTemplate:
 
         mol_renumbered = Chem.RenumberAtoms(mol, order)
         return mol_renumbered
-    
+
     def assign_atom_mapping(self, outcome_mol, src_mols: list):
         excluded_mappings = self._get_mappings(outcome_mol)
         for src_mol in src_mols:
             excluded_mappings.update(self._get_mappings(src_mol))
-        self._update_unmapped_atom_num(outcome_mol, excluded_mappings) # every atom should have a mapping
-        inverse_outcomes = self._apply_template([outcome_mol], self._rd_reaction_inverse)
-        
-        inverse_outcomes = [sorted(outcome, key=lambda x: Chem.MolToInchiKey(x)) for outcome in inverse_outcomes]
+        self._update_unmapped_atom_num(
+            outcome_mol, excluded_mappings
+        )  # every atom should have a mapping
+        inverse_outcomes = self._apply_template(
+            [outcome_mol], self._rd_reaction_inverse
+        )
+
+        inverse_outcomes = [
+            sorted(outcome, key=lambda x: Chem.MolToInchiKey(x))
+            for outcome in inverse_outcomes
+        ]
         src_mols = sorted(src_mols, key=lambda x: Chem.MolToInchiKey(x))
-        
+
         true_inverse_outcome = None
         for inverse_outcome in inverse_outcomes:
             if self._compare_outcomes(inverse_outcome, src_mols):
@@ -379,21 +398,25 @@ class ReactionTemplate:
                 break
         if true_inverse_outcome is None:
             return
-        
+
         for mol in true_inverse_outcome:
-            self._inherit_atom_mapping(mol, [outcome_mol])
-        
+            self._inherit_atom_mapping(mol, outcome_mol)
+
         pseudo_map_to_true_map = {}
         for mol1, mol2 in zip(true_inverse_outcome, src_mols):
             mol1 = self._reorder_atoms_with_reference(mol1, mol2)
             for atom1, atom2 in zip(mol1.GetAtoms(), mol2.GetAtoms()):
-                if atom1.GetAtomMapNum() > 0 and atom2.GetAtomMapNum() > 0 and atom1.GetAtomMapNum() != atom2.GetAtomMapNum():
-                    pseudo_map_to_true_map[atom1.GetAtomMapNum()] = atom2.GetAtomMapNum()
-                    
-        # print(pseudo_map_to_true_map)
-                    
+                if (
+                    atom1.GetAtomMapNum() > 0
+                    and atom2.GetAtomMapNum() > 0
+                    and atom1.GetAtomMapNum() != atom2.GetAtomMapNum()
+                ):
+                    pseudo_map_to_true_map[atom1.GetAtomMapNum()] = (
+                        atom2.GetAtomMapNum()
+                    )
+
         self._update_atom_mapping(outcome_mol, pseudo_map_to_true_map)
-    
+
     def apply(self, mols: str) -> Tuple[Tuple[str, ...], ...]:
         """
         Applies the template on the given molecule
@@ -409,7 +432,9 @@ class ReactionTemplate:
         # Get all permutations of molecules
         outcome = []
         num_reactant_templates = self._rd_reaction.GetNumReactantTemplates()
-        logging.debug(f"#Reactants: {len(mols_objs)} Vs. #Reactant Templates: {num_reactant_templates}")
+        logging.debug(
+            f"#Reactants: {len(mols_objs)} Vs. #Reactant Templates: {num_reactant_templates}"
+        )
         reactants_permutations = permutations(mols_objs, num_reactant_templates)
         for idx, reactants in enumerate(reactants_permutations):
             outcome = self._rd_reaction.RunReactants(reactants)
@@ -417,9 +442,13 @@ class ReactionTemplate:
             # or 100 (0-99) permutations have been tried...
             if outcome or idx == 99:
                 break
-        
+
         for outcome_set in outcome:
-            self.assign_atom_mapping(outcome_set[0], reactants) # assume only one molecule per outcome
+            if len(mols_objs) == 1:
+                for mol in outcome_set:
+                    self._inherit_atom_mapping(mol, mols_objs[0])
+            else:
+                self.assign_atom_mapping(outcome_set[0], reactants)
 
         def create_smiles(mol_list):
             smiles_list: List[str] = []
@@ -435,7 +464,9 @@ class ReactionTemplate:
 
         return tuple(create_smiles(list_) for list_ in outcome)
 
-    def fingerprint_bits(self, radius: int = 2, use_chirality: bool = True) -> Dict[int, int]:
+    def fingerprint_bits(
+        self, radius: int = 2, use_chirality: bool = True
+    ) -> Dict[int, int]:
         """
         Calculate the difference count of the fingerprint bits set of the reactants and products
 
@@ -452,7 +483,9 @@ class ReactionTemplate:
                 bit_sum[bit] -= 1
         return bit_sum
 
-    def fingerprint_vector(self, radius: int = 2, nbits: int = 1024, use_chirality: bool = True) -> np.ndarray:
+    def fingerprint_vector(
+        self, radius: int = 2, nbits: int = 1024, use_chirality: bool = True
+    ) -> np.ndarray:
         """
         Calculate the difference fingerprint vector
 
@@ -512,9 +545,15 @@ class ReactionTemplate:
         :rtype: AllChem.ChemicalReaction
         """
         reaction = AllChem.ReactionFromSmarts(self.smarts)
-        mols = [TemplateMolecule(reaction.GetProductTemplate(i)) for i in range(reaction.GetNumProductTemplates())]
+        mols = [
+            TemplateMolecule(reaction.GetProductTemplate(i))
+            for i in range(reaction.GetNumProductTemplates())
+        ]
         mols.extend(
-            [TemplateMolecule(reaction.GetReactantTemplate(i)) for i in range(reaction.GetNumReactantTemplates())]
+            [
+                TemplateMolecule(reaction.GetReactantTemplate(i))
+                for i in range(reaction.GetNumReactantTemplates())
+            ]
         )
 
         for mol in mols:
